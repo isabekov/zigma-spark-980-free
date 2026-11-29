@@ -427,7 +427,7 @@ function setTool(tool) {
 function saveArea() {try {sessionStorage.setItem('zigma-area',JSON.stringify(app.activeArea));}catch{}}
 function nextAreaState(area,s) {if(!area?.locked)return area;const f=s.command_feedback;if(!f||!Number.isFinite(f.dispatched_at)||f.dispatched_at<area.at)return area;const phase=f.phase;const terminal=['completion_reported','ended_unconfirmed','unconfirmed_timeout','interrupted','error_reported'];if(f.action!=='area_clean'){if(f.dispatched_at>area.at&&terminal.includes(phase))return {...area,locked:false,phase:'superseded_unconfirmed'};return area;}if(phase==='running_reported')return area.started?area:{...area,started:true,phase};if(['completion_reported','ended_unconfirmed','unconfirmed_timeout','interrupted','error_reported'].includes(phase))return {...area,locked:false,phase};return area;}
 function mapContext(map) {return {map_id:map?.map_id,width:map?.width,height:map?.height,map_origin:map?.map_origin?.slice()};}
-function areaLimit() {return Math.max(1,Math.min(10,Number(app.status?.capabilities.area_clean_max)||1));}
+function areaLimit() {return Math.max(1,Math.min(5,Number(app.status?.capabilities.area_clean_max)||1));}
 function areaRects() {return [...app.areaQueue,...(app.tool==='area'&&app.selection?[app.selection]:[])];}
 function addArea() {
  const r=app.selection;if(app.tool!=='area'||!r||r.width<2||r.height<2||app.areaQueue.length+1>=areaLimit())return;

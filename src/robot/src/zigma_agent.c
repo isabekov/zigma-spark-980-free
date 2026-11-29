@@ -818,7 +818,7 @@ static bool geometry_idle(cJSON *status, bool area) {
 /* Multi-area cleaning: wifi_app_server_grit V4.5.56 (zigma-issue04) parses
  * planning_rect_x/y as 4*N corners and hands N rectangles to navigation. Other
  * app-server builds have not been disassembled, so they keep one rectangle. */
-#define AREA_CLEAN_MAX 10
+#define AREA_CLEAN_MAX 5
 
 static int area_clean_max(cJSON *st) {
     if (!strcmp(mode, "demo"))

@@ -75,11 +75,11 @@ int main(int argc, char **argv) {
     assert(strstr(err, "Area 3"));
     assert(!*calls());
     cJSON_Delete(body);
-    /* Ten accepted, eleven refused. */
+    /* Five accepted, six refused. */
     body = cJSON_Parse("{\"rects\":[]}");
     cJSON_AddItemToObject(body, "map_context", cJSON_Parse(raw));
     assert(!issue("area_clean", body, err, sizeof err));
-    for (int i = 0; i < 10; i++) {
+    for (int i = 0; i < 5; i++) {
         cJSON *r = cJSON_CreateObject();
         setnum(r, "x", i * 10);
         setnum(r, "y", i * 10);
@@ -93,7 +93,7 @@ int main(int argc, char **argv) {
         int n = 0;
         for (char *p = c; *p; p++)
             n += *p == ' ';
-        assert(n == 39);
+        assert(n == 19);
     }
     cJSON *r = cJSON_CreateObject();
     setnum(r, "x", 120);
@@ -102,11 +102,11 @@ int main(int argc, char **argv) {
     setnum(r, "height", 4);
     cJSON_AddItemToArray(get(body, "rects"), r);
     assert(!issue("area_clean", body, err, sizeof err));
-    assert(strstr(err, "at most 10"));
+    assert(strstr(err, "at most 5"));
     assert(!*calls());
     /* Unverified app-server builds keep the single-area contract. */
     status("puron", "PileCharging");
-    cJSON_DeleteItemFromArray(get(body, "rects"), 10);
+    cJSON_DeleteItemFromArray(get(body, "rects"), 5);
     assert(!issue("area_clean", body, err, sizeof err));
     assert(strstr(err, "one area"));
     cJSON *st = status_json();
@@ -114,7 +114,7 @@ int main(int argc, char **argv) {
     cJSON_Delete(st);
     status("zigma-issue04", "PileCharging");
     st = status_json();
-    assert(num(get(st, "capabilities"), "area_clean_max", 0) == 10);
+    assert(num(get(st, "capabilities"), "area_clean_max", 0) == 5);
     cJSON_Delete(st);
     /* Busy robot refused before dispatch. */
     status("zigma-issue04", "AutoClean");
@@ -125,7 +125,7 @@ int main(int argc, char **argv) {
     unlink(map_path);
     unlink(status_path);
     rmdir(dir);
-    puts("web area PASS: legacy rect, ordered multi-rect arguments, 10-area limit, per-profile "
+    puts("web area PASS: legacy rect, ordered multi-rect arguments, 5-area limit, per-profile "
          "fallback, busy and invalid areas rejected");
     return 0;
 }

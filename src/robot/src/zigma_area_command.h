@@ -12,7 +12,7 @@
  * wifi_app_server_grit reads planning_rect_x/planning_rect_y as 4*N corner
  * lists (N rectangles, corners min/min, min/max, max/max, max/min) and forwards
  * N rectangles to navigation in one message, so several areas are one session. */
-#define ZIGMA_AREA_MAX 10
+#define ZIGMA_AREA_MAX 5
 
 /* App-server builds whose planning_rect parser was disassembled and confirmed
  * to loop over N rectangles. Other builds keep the single-rectangle contract. */

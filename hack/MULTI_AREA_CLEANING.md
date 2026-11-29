@@ -1,4 +1,4 @@
-# Multi-area cleaning (up to 10 rectangles per session)
+# Multi-area cleaning (up to 5 rectangles per session)
 
 Status: **implemented and deployed; field validation incomplete.** The factory
 firmware accepts and parses several rectangles in one command (confirmed in the
@@ -14,10 +14,10 @@ Checked on a Spark 980 with factory firmware 4.5.56, profile
 
 | Layer | Before | Now |
 |---|---|---|
-| Web UI (`src/web/app.js`) | one selection, "Clean this area" | queue of up to 10 rectangles, numbered on the map, "+ Add another area", "Clean N areas" |
-| Agent API (`POST /api/commands`, `area_clean`) | `{"rect":{…}}` | `{"rects":[{…},…]}` (1–10); `{"rect":{…}}` still accepted |
-| Agent capability | `area_clean: true` | plus `area_clean_max`: 10 on `zigma-issue04` (and demo), 1 on all other app-server builds |
-| Native helper `zigma-area-arm` | `X_MIN Y_MIN X_MAX Y_MAX` | 1–10 groups of `X_MIN Y_MIN X_MAX Y_MAX`; more than one only on the verified app-server hash |
+| Web UI (`src/web/app.js`) | one selection, "Clean this area" | queue of up to 5 rectangles, numbered on the map, "+ Add another area", "Clean N areas" |
+| Agent API (`POST /api/commands`, `area_clean`) | `{"rect":{…}}` | `{"rects":[{…},…]}` (1–5); `{"rect":{…}}` still accepted |
+| Agent capability | `area_clean: true` | plus `area_clean_max`: 5 on `zigma-issue04` (and demo), 1 on all other app-server builds |
+| Native helper `zigma-area-arm` | `X_MIN Y_MIN X_MAX Y_MAX` | 1–5 groups of `X_MIN Y_MIN X_MAX Y_MAX`; more than one only on the verified app-server hash |
 | Factory protocol | `planning_rect_x/y` with 4 entries | the same fields with 4·N entries — no new native message |
 
 Versions: `free-zigma-agent-arm` V1.56 → **V1.57**, `zigma-area-arm` V1.2 → **V1.3**.
@@ -99,7 +99,7 @@ to `area_clean_max()` in `src/robot/src/zigma_agent.c`.
 
 ## What changed in the code
 
-- `src/robot/src/zigma_area.c`: accepts 4·N integers (N = 1..10), validates each
+- `src/robot/src/zigma_area.c`: accepts 4·N integers (N = 1..5), validates each
   rectangle (min < max, |v| ≤ 20000), builds the 4·N corner arrays, and gates
   N > 1 by app-server hash. The output for N = 1 is byte-identical to V1.2.
 - `src/robot/src/zigma_agent.c`: `area_rects()` reads `rects` or the legacy
@@ -293,7 +293,7 @@ T=$(./rs 'cat /root/zigma-free/data/access.token')   # do not print or share it
 curl -s -H "Authorization: Bearer $T" http://ROBOT:8765/api/status | python3 -m json.tool | grep -A8 capabilities
 ```
 
-Expect `"area_clean_max": 10` on a `zigma-issue04` robot.
+Expect `"area_clean_max": 5` on a `zigma-issue04` robot.
 
 **f. Roll back**
 
