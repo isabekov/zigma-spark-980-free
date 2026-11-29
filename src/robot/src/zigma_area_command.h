@@ -8,23 +8,46 @@
 #include "zigma_queue_identity.h"
 #include "zigma_app_profile.h"
 
-/* Shared rectangle protocol; coordinates are native control-grid units. */
-static int area_command(const long p[4], bool dry) {
-    for (int i = 0; i < 4; i++)
+/* Shared rectangle protocol; coordinates are native control-grid units.
+ * wifi_app_server_grit reads planning_rect_x/planning_rect_y as 4*N corner
+ * lists (N rectangles, corners min/min, min/max, max/max, max/min) and forwards
+ * N rectangles to navigation in one message, so several areas are one session. */
+#define ZIGMA_AREA_MAX 10
+
+/* App-server builds whose planning_rect parser was disassembled and confirmed
+ * to loop over N rectangles. Other builds keep the single-rectangle contract. */
+static int multi_area_verified(const char *hash) {
+    return !strcmp(hash, "8084000b686d071f8f0590448087ff88d71deee3e55e772c86d41f27d704516c");
+}
+
+static int area_commands(const long *p, int rects, bool dry) {
+    if (rects < 1 || rects > ZIGMA_AREA_MAX)
+        return 2;
+    for (int i = 0; i < 4 * rects; i++)
         if (p[i] < -20000 || p[i] > 20000)
             return 2;
-    if (p[0] >= p[2] || p[1] >= p[3])
-        return 2;
+    for (int r = 0; r < rects; r++)
+        if (p[4 * r] >= p[4 * r + 2] || p[4 * r + 1] >= p[4 * r + 3])
+            return 2;
 
     struct {
         long type;
         char text[4096];
     } message = {1, {0}};
 
+    char xs[1024] = "", ys[1024] = "";
+    size_t xl = 0, yl = 0;
+    for (int r = 0; r < rects; r++) {
+        const long *q = p + 4 * r;
+        xl += snprintf(xs + xl, sizeof(xs) - xl, "%s%ld,%ld,%ld,%ld", r ? "," : "", q[0], q[0],
+                       q[2], q[2]);
+        yl += snprintf(ys + yl, sizeof(ys) - yl, "%s%ld,%ld,%ld,%ld", r ? "," : "", q[1], q[3],
+                       q[3], q[1]);
+    }
     snprintf(message.text, sizeof(message.text),
-             "{\"ProtocolVersion\":\"1.0\",\"WorkStatus\":\"PlanningRect\",\"planning_rect_x\":[%"
-             "ld,%ld,%ld,%ld],\"planning_rect_y\":[%ld,%ld,%ld,%ld],\"cmd_origin\":\"app\"}",
-             p[0], p[0], p[2], p[2], p[1], p[3], p[3], p[1]);
+             "{\"ProtocolVersion\":\"1.0\",\"WorkStatus\":\"PlanningRect\",\"planning_rect_x\":[%s]"
+             ",\"planning_rect_y\":[%s],\"cmd_origin\":\"app\"}",
+             xs, ys);
     if (dry) {
         puts(message.text);
         return 0;
@@ -35,6 +58,10 @@ static int area_command(const long p[4], bool dry) {
     if (q < 0 || !zones_receiver_hash(q, "/root/app_server/wifi_app_server_grit", hash) ||
         !zigma_app_profile_hash(hash)) {
         fprintf(stderr, "Unsupported area receiver identity\n");
+        return 1;
+    }
+    if (rects > 1 && !multi_area_verified(hash)) {
+        fprintf(stderr, "Multiple areas are not verified for this app server build\n");
         return 1;
     }
     if (!strcmp(hash, "8e323cfe110e4aa78d680b34c6c26a4276ada7869d58f49de64c0440fa551f6c")) {
@@ -51,5 +78,9 @@ static int area_command(const long p[4], bool dry) {
         return 1;
     }
     return 0;
+}
+
+static inline int area_command(const long p[4], bool dry) {
+    return area_commands(p, 1, dry);
 }
 #endif

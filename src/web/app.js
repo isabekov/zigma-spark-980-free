@@ -27,8 +27,8 @@ const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name] 
 document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
 const app = { connected:false, page:'control', status:null, map:null, schedules:[], events:[], tool:'pan', selection:null,
   editingId:null, days:new Set([1,2,3,4,5]), busy:false, apiBusy:false, key:sessionStorage.getItem('zigma-key') || '',
-  view:{zoom:1, panX:0, panY:0}, drag:null, lastEvents:0, activeArea:null, editingZone:null, zoneBase:null, pendingZones:null };
-try {const saved=JSON.parse(sessionStorage.getItem('zigma-area'));if(saved&&saved.rect&&saved.context&&Number.isFinite(saved.at))app.activeArea=saved;}catch{}
+  view:{zoom:1, panX:0, panY:0}, drag:null, lastEvents:0, activeArea:null, editingZone:null, zoneBase:null, pendingZones:null, areaQueue:[] };
+try {const saved=JSON.parse(sessionStorage.getItem('zigma-area'));if(saved&&saved.rect&&!saved.rects)saved.rects=[saved.rect];if(saved&&Array.isArray(saved.rects)&&saved.rects.length&&saved.context&&Number.isFinite(saved.at))app.activeArea=saved;}catch{}
 const dayNames = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const dayFull = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 let robotTimezone='Europe/Madrid';
@@ -152,7 +152,7 @@ function renderBrand(){
 function renderStatus() {
  manualPad.update();
  const s=app.status;if(!s)return;
- if(s.map_reset_pending){if(app.activeArea){app.activeArea=null;saveArea();}app.selection=null;app.pendingZones=null;app.mapTag=null;app.map={available:false,reset_pending:true,warning:s.map_restore?'Master restoration pending. Waiting for native confirmation and a new map.':'Clear request recorded. Waiting for a new robot map.'};if(app.tool!=='pan')setTool('pan');}
+ if(s.map_reset_pending){if(app.activeArea){app.activeArea=null;saveArea();}app.selection=null;app.areaQueue=[];app.pendingZones=null;app.mapTag=null;app.map={available:false,reset_pending:true,warning:s.map_restore?'Master restoration pending. Waiting for native confirmation and a new map.':'Clear request recorded. Waiting for a new robot map.'};if(app.tool!=='pan')setTool('pan');}
  const area=nextAreaState(app.activeArea,s);if(area!==app.activeArea){app.activeArea=area;saveArea();drawMap();}
  if(s.timezone&&s.timezone!==robotTimezone){robotTimezone=s.timezone;dateFormat=new Intl.DateTimeFormat('en-GB',{timeZone:robotTimezone,weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});timeFormat=new Intl.DateTimeFormat('en-GB',{timeZone:robotTimezone,hour:'2-digit',minute:'2-digit'});}
  if($('settings-current-time'))$('settings-current-time').textContent=`${dateFormat.format(new Date(s.server_time*1000))} · ${robotTimezone}`;
@@ -205,7 +205,7 @@ async function sendCommand(action,extra={}) {
  if(app.busy)return;app.busy=true;renderStatus();
  try { const result=await api('/api/commands',{method:'POST',body:JSON.stringify({action,...extra}),timeoutMs:['dock','goto'].includes(action)?25000:6500});
   if(action!=='setfan')app.pending=result.result==='simulated'||['set_forbidden'].includes(action)?null:{action,at:result.dispatched_at || sTime()};
-  if(action==='area_clean'){app.activeArea={rect:{...extra.rect},context:extra.map_context,at:result.dispatched_at||sTime(),started:result.result==='simulated',locked:true};saveArea();setTool('pan');}
+  if(action==='area_clean'){app.areaQueue=[];app.activeArea={rects:extra.rects.map(r=>({...r})),context:extra.map_context,at:result.dispatched_at||sTime(),started:result.result==='simulated',locked:true};saveArea();setTool('pan');}
   const message=result.result==='simulated'?'Done · simulated action':action==='setfan'?'Fan power sent. Cleaning mode unchanged.':action==='goto'?'Destination dispatched. Arrival has not been confirmed.':'Command dispatched. Waiting for robot feedback.';
   $('command-result').textContent=message;$('command-result').classList.remove('hidden');toast(message);
   await refresh();await loadEvents();return true;
@@ -214,7 +214,7 @@ async function sendCommand(action,extra={}) {
 async function refresh() {
  if(manualHolding||app.apiBusy)return;app.apiBusy=true;
  try { const previousDisplay=displayedMap();const previous=app.map;const previousPose=app.status?.navigation_pose;const status=await api('/api/status');if(manualHolding)return;const map=app.page==='control'&&(app.mapView!=='laser'||laserView.overlay)?await api('/api/map'):app.map;if(manualHolding)return;app.status=status;app.map=map;app.connected=true;if(app.mapView==='detailed')await loadDetailedMap();const nextDisplay=displayedMap();if(previousDisplay.geometry!==nextDisplay.geometry||JSON.stringify(mapContext(previousDisplay.map))!==JSON.stringify(mapContext(nextDisplay.map)))app.view={zoom:1,panX:0,panY:0};if(displayedMap().geometry&&app.tool!=='pan')setTool('pan');
-  if(app.selection&&JSON.stringify(app.selectionContext)!==JSON.stringify(mapContext(map))){app.selection=null;app.drag=null;app.selectionContext=null;renderSelection();toast('The map changed. Draw the area again.');}
+  if((app.selection||app.areaQueue.length)&&JSON.stringify(app.selectionContext)!==JSON.stringify(mapContext(map))){app.selection=null;app.areaQueue=[];app.drag=null;app.selectionContext=null;renderSelection();toast('The map changed. Draw the area again.');}
   updateZoneFeedback();
   if(app.tool==='zone'&&app.selection&&app.zoneBase&&zoneSignature(app.zoneBase)!==zoneSignature(map?.zones||[])){setTool('pan');toast('Zones changed on the robot. Select again.');}
   $('connection-error').classList.add('hidden');renderStatus();renderSelection();renderZones();if(map!==previous||displayedMap().geometry||app.mapView==='geometry'){drawMap();renderZones();}else if(map?.position_estimate||status.navigation_pose||previousPose){drawMap();}
@@ -394,8 +394,9 @@ function drawMap() {
  } else if(!display.detailed){ctx.strokeStyle="#b8c3af";ctx.setLineDash([4,4]);ctx.strokeRect(g.left,g.top,map.width*g.scale,map.height*g.scale);ctx.setLineDash([]);}
  if(map.path?.length){ctx.beginPath();map.path.forEach((p,i)=>{const q=toScreen(p,g);i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y);});ctx.strokeStyle='#b4a181';ctx.lineWidth=1.7;ctx.setLineDash([3,4]);ctx.stroke();ctx.setLineDash([]);}
  for(const zone of visibleMapZones(map))drawZone(ctx,zone,g);
- if(editableMapFrame()&&app.activeArea?.locked&&JSON.stringify(app.activeArea.context)===JSON.stringify(mapContext(map)))drawRect(ctx,app.activeArea.rect,g,'#398bdf',true);
- if(editableMapFrame()&&app.selection){if(app.tool==='wall')drawZone(ctx,wallZone(app.selection),g);else drawRect(ctx,app.selection,g,app.tool==='area'?'#398bdf':'#e89435',false);}
+ if(editableMapFrame()&&app.activeArea?.locked&&JSON.stringify(app.activeArea.context)===JSON.stringify(mapContext(map)))app.activeArea.rects.forEach((r,i)=>drawRect(ctx,r,g,'#398bdf',true,app.activeArea.rects.length>1?i+1:null));
+ if(editableMapFrame()&&app.tool==='area')app.areaQueue.forEach((r,i)=>drawRect(ctx,r,g,'#398bdf',true,i+1));
+ if(editableMapFrame()&&app.selection){if(app.tool==='wall')drawZone(ctx,wallZone(app.selection),g);else drawRect(ctx,app.selection,g,app.tool==='area'?'#398bdf':'#e89435',false,app.tool==='area'&&app.areaQueue.length?app.areaQueue.length+1:null);}
  if(map.dock){const p=toScreen(map.dock,g);ctx.fillStyle='#819572';ctx.beginPath();ctx.roundRect(p.x-6,p.y-4,12,9,2);ctx.fill();ctx.strokeStyle='#f7f8f2';ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(p.x-3,p.y);ctx.lineTo(p.x+3,p.y);ctx.stroke();}
  const marker=selectedRobotPosition(map,geometryOnly&&!display.detailed?{...app.status,navigation_pose:null}:app.status);const nav=marker?.source==='navigation_memory'?marker:null;const estimate=marker?.quality==='estimated';
  if(marker){const p=toScreen(marker,g);ctx.fillStyle=nav?'#487b98':marker&&marker.quality!=='recorded'?'#436b53':'#b4a181';ctx.shadowBlur=10;ctx.shadowColor='#456a4433';ctx.beginPath();ctx.arc(p.x,p.y,6,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();ctx.beginPath();ctx.arc(p.x,p.y,10,0,Math.PI*2);ctx.strokeStyle='#456a4425';ctx.lineWidth=2;ctx.stroke();}
@@ -408,7 +409,7 @@ function drawMap() {
 
 }
 function drawZone(ctx,zone,g){if(zone.kind==='virtual_wall'&&zone.points?.length===2){const a=toScreen(zone.points[0],g),b=toScreen(zone.points[1],g);ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.strokeStyle='#ba6d5d';ctx.lineWidth=2.5;ctx.stroke();return;}if(!Array.isArray(zone.points)){drawRect(ctx,zone,g,'#c47e6c',true);return;}if(zone.points.length!==4)return;const color=zone.can_clean?'#c79a51':'#ba6d5d';ctx.beginPath();zone.points.forEach((p,i)=>{const q=toScreen(p,g);i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y);});ctx.closePath();ctx.fillStyle=`${color}33`;ctx.strokeStyle=color;ctx.lineWidth=1.6;ctx.fill();ctx.stroke();}
-function drawRect(ctx,r,g,color,saved) {const a=toScreen({x:r.x,y:r.y},g);ctx.fillStyle=`${color}1c`;ctx.fillRect(a.x,a.y,r.width*g.scale,r.height*g.scale);ctx.strokeStyle=color;ctx.lineWidth=1.4;ctx.setLineDash(saved?[]:[5,3]);ctx.strokeRect(a.x,a.y,r.width*g.scale,r.height*g.scale);ctx.setLineDash([]);}
+function drawRect(ctx,r,g,color,saved,label=null) {const a=toScreen({x:r.x,y:r.y},g);ctx.fillStyle=`${color}1c`;ctx.fillRect(a.x,a.y,r.width*g.scale,r.height*g.scale);ctx.strokeStyle=color;ctx.lineWidth=1.4;ctx.setLineDash(saved?[]:[5,3]);ctx.strokeRect(a.x,a.y,r.width*g.scale,r.height*g.scale);ctx.setLineDash([]);if(label!==null){ctx.fillStyle=color;ctx.font='600 11px system-ui,sans-serif';ctx.textBaseline='top';ctx.fillText(String(label),a.x+3,a.y+3);}}
 function gotoReady() {
  const s=app.status;return Boolean(app.connected&&!app.busy&&!app.activeArea?.locked&&!app.pendingZones&&editableMapFrame()&&app.map?.available&&!app.map.reset_pending&&!s?.map_reset_pending&&s?.capabilities.goto&&(s.fresh||(s.cache_available&&s.local_link_active))&&s.error==='NoError'&&['Standby','Hibernating','Pause','CleanDone','PileCharging','DirCharging','idle','charging','paused'].includes(s.working_status));
 }
@@ -419,20 +420,36 @@ function setTool(tool) {
  if(tool==='area'&&(app.busy||app.activeArea?.locked))return;
  if((tool==='zone'||tool==='wall')&&!zoneEditingReady())return;
  app.editingZone=null;app.zoneBase=(tool==='zone'||tool==='wall')?structuredClone(app.map.zones||[]):null;if(tool==='zone')$('zone-restriction').value='all';
+ if(tool!=='area'||app.tool!=='area')app.areaQueue=[];
  app.tool=tool;app.selection=null;app.drag=null;canvas.style.cursor='';renderSelection();document.querySelectorAll('.map-tool').forEach(el=>el.classList.toggle('selected',el.dataset.tool===tool));document.querySelector('.map-stage').classList.toggle('drawing',tool!=='pan');$('map-instruction').textContent=tool==='pan'?'Drag to explore · Scroll to zoom':tool==='area'?'Draw the rectangle you want to clean':tool==='goto'?'Click a point to send the robot there':tool==='wall'?'Drag between the two wall endpoints':'Draw a no-go zone';
  app.selectionContext=null;drawMap();
 }
 function saveArea() {try {sessionStorage.setItem('zigma-area',JSON.stringify(app.activeArea));}catch{}}
 function nextAreaState(area,s) {if(!area?.locked)return area;const f=s.command_feedback;if(!f||!Number.isFinite(f.dispatched_at)||f.dispatched_at<area.at)return area;const phase=f.phase;const terminal=['completion_reported','ended_unconfirmed','unconfirmed_timeout','interrupted','error_reported'];if(f.action!=='area_clean'){if(f.dispatched_at>area.at&&terminal.includes(phase))return {...area,locked:false,phase:'superseded_unconfirmed'};return area;}if(phase==='running_reported')return area.started?area:{...area,started:true,phase};if(['completion_reported','ended_unconfirmed','unconfirmed_timeout','interrupted','error_reported'].includes(phase))return {...area,locked:false,phase};return area;}
 function mapContext(map) {return {map_id:map?.map_id,width:map?.width,height:map?.height,map_origin:map?.map_origin?.slice()};}
+function areaLimit() {return Math.max(1,Math.min(10,Number(app.status?.capabilities.area_clean_max)||1));}
+function areaRects() {return [...app.areaQueue,...(app.tool==='area'&&app.selection?[app.selection]:[])];}
+function addArea() {
+ const r=app.selection;if(app.tool!=='area'||!r||r.width<2||r.height<2||app.areaQueue.length+1>=areaLimit())return;
+ app.areaQueue.push({x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)});app.selection=null;renderSelection();drawMap();
+}
+function renderAreaList() {
+ const list=$('area-list');if(!list)return;const show=app.tool==='area'&&app.areaQueue.length>0;list.classList.toggle('hidden',!show);list.replaceChildren();if(!show)return;
+ app.areaQueue.forEach((r,index)=>{const chip=document.createElement('span');chip.className='zone-chip area-chip';const label=document.createElement('span');label.textContent=`Area ${index+1}`;label.title=`${r.width} × ${r.height} map cells`;const remove=document.createElement('button');remove.textContent='×';remove.setAttribute('aria-label',`Remove area ${index+1}`);remove.disabled=app.busy;remove.addEventListener('click',()=>{app.areaQueue.splice(index,1);if(!app.areaQueue.length&&!app.selection)app.selectionContext=null;renderSelection();drawMap();});chip.append(label,remove);list.append(chip);});
+}
 function renderSelection() {
  const unclassified=app.status?.capabilities.zone_restriction_classes===false;if(unclassified)$('zone-restriction').value='all';$('zone-restriction-field').classList.toggle('hidden',app.tool!=='zone'||unclassified);
  const wall=app.tool==='wall';for(const key of ['width','height']){$(`rect-${key}`).min=wall?'-2048':'2';$(`rect-${key}`).parentElement.firstChild.textContent=wall?(key==='width'?'End X offset':'End Y offset'):(key==='width'?'Width':'Height');}
- $('selection-panel').classList.toggle('hidden',!app.selection);if(!app.selection)return;const r=app.selection;
- $('map-instruction').textContent=wall?'Drag the line to move it · Drag elsewhere to draw again':`Drag inside the ${app.tool==='area'?'blue':'orange'} rectangle to move it · Drag outside to draw again`;
- $('selection-title').textContent=wall?(app.editingZone===null?'New virtual wall':`Edit wall ${app.editingZone+1}`):app.tool==='zone'?(app.editingZone===null?'New no-go zone':`Edit zone ${app.editingZone+1}`):'Selected area';$('selection-size').textContent=`${r.width} × ${r.height} map cells`;
- for(const key of ['x','y','width','height'])$(`rect-${key}`).value=String(Math.round(r[key]));
- $('apply-selection').textContent=wall?'Save wall':app.tool==='zone'?'Save zone':'Clean this area';$('apply-selection').disabled=app.busy||!app.connected||((app.tool==='zone'||wall)&&!zoneEditingReady())||(wall?Math.hypot(r.width,r.height)<1:r.width<2||r.height<2)||(app.tool==='area'&&(app.activeArea?.locked||!app.status?.capabilities.area_clean||!geometryIdle(app.status,true)));
+ renderAreaList();
+ const area=app.tool==='area',queued=area?app.areaQueue.length:0,limit=area?areaLimit():1;
+ $('selection-panel').classList.toggle('hidden',!app.selection&&!queued);$('add-area').classList.add('hidden');if(!app.selection&&!queued)return;const r=app.selection;
+ $('selection-coordinates').classList.toggle('hidden',!r);
+ const rects=areaRects(),total=rects.length;
+ if(r)$('map-instruction').textContent=wall?'Drag the line to move it · Drag elsewhere to draw again':`Drag inside the ${area?'blue':'orange'} rectangle to move it · Drag outside to draw again`;else $('map-instruction').textContent=queued<limit?`Draw area ${queued+1} of up to ${limit}, or clean the ${queued===1?'area':'areas'} you have`:`Maximum of ${limit} areas reached`;
+ $('selection-title').textContent=wall?(app.editingZone===null?'New virtual wall':`Edit wall ${app.editingZone+1}`):app.tool==='zone'?(app.editingZone===null?'New no-go zone':`Edit zone ${app.editingZone+1}`):limit>1?(r?`Area ${queued+1} of up to ${limit}`:`${queued} ${queued===1?'area':'areas'} selected`):'Selected area';$('selection-size').textContent=r?`${r.width} × ${r.height} map cells`:'';
+ if(r)for(const key of ['x','y','width','height'])$(`rect-${key}`).value=String(Math.round(r[key]));
+ $('add-area').classList.toggle('hidden',!area||limit<2||!r);$('add-area').disabled=app.busy||!r||r.width<2||r.height<2||queued+1>=limit;
+ $('apply-selection').textContent=wall?'Save wall':app.tool==='zone'?'Save zone':total>1?`Clean ${total} areas`:'Clean this area';$('apply-selection').disabled=app.busy||!app.connected||((app.tool==='zone'||wall)&&!zoneEditingReady())||(r&&(wall?Math.hypot(r.width,r.height)<1:r.width<2||r.height<2))||(area&&(total<1||total>limit||app.activeArea?.locked||!app.status?.capabilities.area_clean||!geometryIdle(app.status,true)));
 }
 function zoneEditingReady() {const s=app.status;return Boolean(!app.map?.zones_read_only&&editableMapFrame()&&app.connected&&!app.busy&&!app.pendingZones&&!app.activeArea?.locked&&s?.capabilities.map_edit&&(s.mode==='demo'||app.map?.zones_available)&&(s.fresh||(s.cache_available&&s.local_link_active))&&s.error==='NoError'&&geometryIdle(s));}
 function zoneSignature(zones) {return JSON.stringify((zones||[]).map(z=>{const points=z.points||rectangleZone(z,{}).points,xy=points.map(p=>[snapGridCell(p.x),snapGridCell(p.y)]),variants=[];for(const order of [xy,[...xy].reverse()])for(let i=0;i<order.length;i++)variants.push(JSON.stringify([...order.slice(i),...order.slice(0,i)]));return {polygon:variants.sort()[0],can_clean:z.can_clean,can_mop:z.can_mop};}));}
@@ -508,8 +525,11 @@ canvas.addEventListener('wheel',event=>{event.preventDefault();app.view.zoom=Mat
 canvas.addEventListener('keydown',event=>{if(event.key==='Escape'){app.selection=null;renderSelection();drawMap();}if(event.key==='+'||event.key==='='){app.view.zoom=Math.min(4,app.view.zoom*1.2);drawMap();}if(event.key==='-'){app.view.zoom=Math.max(.65,app.view.zoom/1.2);drawMap();}});
 new ResizeObserver(drawMap).observe(canvas);
 for(const key of ['x','y','width','height'])$(`rect-${key}`).addEventListener('input',()=>{if(!app.selection)return;const value=Number($(`rect-${key}`).value);if(!Number.isFinite(value))return;app.selection[key]=value;drawMap();});
-$('apply-selection').addEventListener('click',async()=>{if(!app.selection)return;const rect={...app.selection};const ok=(app.tool==='zone'||app.tool==='wall')?await changeZone(app.editingZone===null?'add':'update',app.editingZone):await sendCommand('area_clean',{rect,map_context:app.selectionContext});if(ok){app.selection=null;renderSelection();drawMap();}});
-$('cancel-selection').addEventListener('click',()=>{app.selection=null;renderSelection();drawMap();});
+$('apply-selection').addEventListener('click',async()=>{if(app.tool==='zone'||app.tool==='wall'){if(!app.selection)return;const ok=await changeZone(app.editingZone===null?'add':'update',app.editingZone);if(ok){app.selection=null;renderSelection();drawMap();}return;}
+ const rects=areaRects().map(r=>({x:Math.round(r.x),y:Math.round(r.y),width:Math.round(r.width),height:Math.round(r.height)}));if(!rects.length)return;
+ const ok=await sendCommand('area_clean',rects.length===1?{rect:rects[0],rects,map_context:app.selectionContext}:{rects,map_context:app.selectionContext});if(ok){app.selection=null;app.areaQueue=[];renderSelection();drawMap();}});
+$('add-area').addEventListener('click',addArea);
+$('cancel-selection').addEventListener('click',()=>{app.selection=null;app.areaQueue=[];renderSelection();drawMap();});
 $('map-view').addEventListener('change',()=>{$('map-coordinates').textContent='X: —  Y: —';app.mapView=$('map-view').value;laserSchedule();app.detailMap=null;app.detailError='';app.view={zoom:1,panX:0,panY:0};setTool('pan');renderStatus();renderZones();drawMap();if(app.mapView==='detailed')loadDetailedMap();});
 $('reset-map').addEventListener('click',()=>{app.view={zoom:1,panX:0,panY:0};drawMap();});
 $('zoom-in').addEventListener('click',()=>{app.view.zoom=Math.min(4,app.view.zoom*1.2);drawMap();});$('zoom-out').addEventListener('click',()=>{app.view.zoom=Math.max(.65,app.view.zoom/1.2);drawMap();});

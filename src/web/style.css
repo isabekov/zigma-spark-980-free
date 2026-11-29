@@ -125,3 +125,4 @@
 .robot-card .secondary-controls:has(#manual-wake.hidden){grid-template-columns:repeat(2,minmax(0,1fr))}
 
 .map-toolbar{flex-wrap:wrap}
+.area-list .area-chip{background:#e6f0fa;color:#2f6fae}.area-list .area-chip>span{padding:0 2px}#add-area{color:#2f6fae}.laser-view .area-list{display:none!important}

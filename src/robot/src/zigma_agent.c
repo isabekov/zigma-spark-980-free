@@ -652,6 +652,7 @@ static void experimental_view(cJSON *out, bool settings) {
 }
 
 static void issue15_progress_current(cJSON *status, double now);
+static int area_clean_max(cJSON *st);
 
 static cJSON *status_json(void) {
     update_map_reset();
@@ -761,6 +762,7 @@ static cJSON *status_json(void) {
                           !reset_waiting() && (!strcmp(mode, "demo") || zones_bin));
     cJSON_AddBoolToObject(caps, "area_clean",
                           !reset_waiting() && (!strcmp(mode, "demo") || area_bin));
+    cJSON_AddNumberToObject(caps, "area_clean_max", area_clean_max(o));
     cJSON_AddBoolToObject(caps, "zone_restriction_classes",
                           strcmp(str(o, "app_server_profile", ""), "robojet-issue08") != 0 &&
                               strcmp(str(o, "app_server_profile", ""), "okami-issue15") != 0 &&
@@ -813,15 +815,43 @@ static bool geometry_idle(cJSON *status, bool area) {
            (area && (!strcmp(work, "Pause") || !strcmp(work, "paused")));
 }
 
+/* Multi-area cleaning: wifi_app_server_grit V4.5.56 (zigma-issue04) parses
+ * planning_rect_x/y as 4*N corners and hands N rectangles to navigation. Other
+ * app-server builds have not been disassembled, so they keep one rectangle. */
+#define AREA_CLEAN_MAX 10
+
+static int area_clean_max(cJSON *st) {
+    if (!strcmp(mode, "demo"))
+        return AREA_CLEAN_MAX;
+    return !strcmp(str(st, "app_server_profile", ""), "zigma-issue04") ? AREA_CLEAN_MAX : 1;
+}
+
+/* Accept {"rects":[...]} or the legacy {"rect":{...}}; returns a borrowed or owned array. */
+static cJSON *area_rects(cJSON *body, bool *owned) {
+    cJSON *list = get(body, "rects");
+    *owned = false;
+    if (cJSON_IsArray(list))
+        return list;
+    cJSON *one = get(body, "rect");
+    if (!cJSON_IsObject(one))
+        return NULL;
+    list = cJSON_CreateArray();
+    cJSON_AddItemToArray(list, cJSON_Duplicate(one, 1));
+    *owned = true;
+    return list;
+}
+
 static bool issue_area(cJSON *body, char *err, size_t cap) {
     cJSON *map = NULL, *st = NULL;
-    bool ok = false;
+    bool ok = false, owned = false;
     char *raw = map_file ? read_file(map_file, 4 * 1024 * 1024) : NULL;
+    char values[AREA_CLEAN_MAX * 4][24];
+    char *args[AREA_CLEAN_MAX * 4 + 2];
     if (raw) {
         map = strict_json(raw);
         free(raw);
     }
-    cJSON *r = get(body, "rect"), *context = get(body, "map_context"),
+    cJSON *rects = area_rects(body, &owned), *context = get(body, "map_context"),
           *origin = get(map, "map_origin"), *wanted = get(context, "map_origin");
     if (!cJSON_IsTrue(get(map, "available")) || !cJSON_IsObject(context) ||
         !cJSON_IsString(get(map, "map_id")) || !strlen(str(map, "map_id", "")) ||
@@ -844,32 +874,50 @@ static bool issue_area(cJSON *body, char *err, size_t cap) {
         }
         xy[i] = a->valuedouble;
     }
-    double v[4];
-    const char *keys[] = {"x", "y", "width", "height"};
-    for (int i = 0; i < 4; i++) {
-        cJSON *n = get(r, keys[i]);
-        if (!cJSON_IsNumber(n) || !isfinite(n->valuedouble) ||
-            floor(n->valuedouble) != n->valuedouble) {
-            snprintf(err, cap, "Rectangle coordinates must be whole grid cells");
-            goto done;
-        }
-        v[i] = n->valuedouble;
-    }
-    if (v[0] < 0 || v[1] < 0 || v[2] < 2 || v[3] < 2 || v[0] + v[2] > num(map, "width", 0) ||
-        v[1] + v[3] > num(map, "height", 0)) {
-        snprintf(err, cap, "Select a valid rectangle inside the map");
+    st = status_json();
+    int count = cJSON_GetArraySize(rects), limit = area_clean_max(st);
+    if (!rects || count < 1) {
+        snprintf(err, cap, "Select at least one rectangle inside the map");
         goto done;
     }
-    double native[4] = {v[0] - xy[0], v[1] - xy[1], v[0] + v[2] - xy[0], v[1] + v[3] - xy[1]};
-    for (int i = 0; i < 4; i++) {
-        native[i] *= zigma_control_scale(map);
-        if (!isfinite(native[i]) || fabs(native[i] - round(native[i])) > 0.0001 ||
-            fabs(native[i]) > 20000) {
-            snprintf(err, cap, "Rectangle cannot be represented in the native control grid");
+    if (count > limit) {
+        snprintf(err, cap,
+                 limit > 1 ? "Select at most %d areas" : "This robot accepts one area at a time",
+                 limit);
+        goto done;
+    }
+    for (int k = 0; k < count; k++) {
+        cJSON *r = cJSON_GetArrayItem(rects, k);
+        double v[4];
+        const char *keys[] = {"x", "y", "width", "height"};
+        for (int i = 0; i < 4; i++) {
+            cJSON *n = get(r, keys[i]);
+            if (!cJSON_IsNumber(n) || !isfinite(n->valuedouble) ||
+                floor(n->valuedouble) != n->valuedouble) {
+                snprintf(err, cap, "Rectangle coordinates must be whole grid cells");
+                goto done;
+            }
+            v[i] = n->valuedouble;
+        }
+        if (v[0] < 0 || v[1] < 0 || v[2] < 2 || v[3] < 2 || v[0] + v[2] > num(map, "width", 0) ||
+            v[1] + v[3] > num(map, "height", 0)) {
+            snprintf(err, cap,
+                     count > 1 ? "Area %d is not a valid rectangle inside the map"
+                               : "Select a valid rectangle inside the map",
+                     k + 1);
             goto done;
         }
+        double native[4] = {v[0] - xy[0], v[1] - xy[1], v[0] + v[2] - xy[0], v[1] + v[3] - xy[1]};
+        for (int i = 0; i < 4; i++) {
+            native[i] *= zigma_control_scale(map);
+            if (!isfinite(native[i]) || fabs(native[i] - round(native[i])) > 0.0001 ||
+                fabs(native[i]) > 20000) {
+                snprintf(err, cap, "Rectangle cannot be represented in the native control grid");
+                goto done;
+            }
+            snprintf(values[4 * k + i], sizeof(values[0]), "%.0f", native[i]);
+        }
     }
-    st = status_json();
     bool available = cJSON_IsTrue(get(st, "fresh")) || (cJSON_IsTrue(get(st, "cache_available")) &&
                                                         cJSON_IsTrue(get(st, "local_link_active")));
     if (!available || strcmp(str(st, "error", "unknown"), "NoError") || !geometry_idle(st, true)) {
@@ -878,18 +926,26 @@ static bool issue_area(cJSON *body, char *err, size_t cap) {
             "Area cleaning requires an idle robot with confirmed local communication and no error");
         goto done;
     }
-    char values[4][24];
-    for (int i = 0; i < 4; i++)
-        snprintf(values[i], sizeof(values[i]), "%.0f", native[i]);
-    char *args[] = {(char *)area_bin, values[0], values[1], values[2], values[3], NULL};
+    args[0] = (char *)area_bin;
+    for (int i = 0; i < 4 * count; i++)
+        args[i + 1] = values[i];
+    args[4 * count + 1] = NULL;
     if (run_process(args, NULL, 0)) {
         snprintf(err, cap, "Area command failed or timed out; check the robot before retrying");
         goto done;
     }
     cf_begin("area_clean", st);
-    event("command", "Area command dispatched; waiting for robot feedback");
+    char msg[96];
+    if (count > 1)
+        snprintf(msg, sizeof msg,
+                 "Area command for %d areas dispatched; waiting for robot feedback", count);
+    else
+        snprintf(msg, sizeof msg, "Area command dispatched; waiting for robot feedback");
+    event("command", msg);
     ok = true;
 done:
+    if (owned)
+        cJSON_Delete(rects);
     cJSON_Delete(st);
     cJSON_Delete(map);
     return ok;
@@ -1324,9 +1380,19 @@ static bool issue(const char *action, cJSON *body, char *err, size_t cap) {
         event("command", "Command dispatched to local control; waiting for robot feedback");
         return true;
     }
-    if (!strcmp(action, "area_clean") && !rect_valid(get(body, "rect"))) {
-        snprintf(err, cap, "Select a valid rectangle inside the map");
-        return false;
+    if (!strcmp(action, "area_clean")) {
+        bool owned = false;
+        cJSON *rects = area_rects(body, &owned), *r;
+        int count = cJSON_GetArraySize(rects);
+        bool valid = rects && count >= 1 && count <= AREA_CLEAN_MAX;
+        if (valid)
+            cJSON_ArrayForEach(r, rects) if (!rect_valid(r)) valid = false;
+        if (owned)
+            cJSON_Delete(rects);
+        if (!valid) {
+            snprintf(err, cap, "Select 1 to %d valid rectangles inside the map", AREA_CLEAN_MAX);
+            return false;
+        }
     }
     if (!strcmp(action, "set_forbidden") && cJSON_IsString(get(body, "operation"))) {
         const char *op = str(body, "operation", "");

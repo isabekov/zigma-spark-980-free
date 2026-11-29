@@ -235,6 +235,19 @@ test-cleanzone:
 	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) tests/test_cleanzone.c $(CJSON) $(CRYPTO) -lm -o build/tests/test-cleanzone
 	build/tests/test-cleanzone
 
+# Host-only check of the zigma-area native JSON for 1..10 rectangles (dry run).
+.PHONY: test-area
+test-area:
+	mkdir -p build/tests
+	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) src/zigma_area.c $(CRYPTO) -lm -o build/tests/zigma-area-host
+	sh tests/test_area.sh build/tests/zigma-area-host
+
+.PHONY: test-web-area
+test-web-area:
+	mkdir -p build/tests
+	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) -DNOR_EMBED tests/test_web_area.c src/zigma_nor_backup.c $(CJSON) $(CRYPTO) -lm -o build/tests/test-web-area
+	build/tests/test-web-area
+
 # Code formatting (style comes from the repository-root .clang-format).
 #   make format        - reformat all project C sources and headers in place
 #   make format-check  - fail if any file is not clang-format clean (for CI)
