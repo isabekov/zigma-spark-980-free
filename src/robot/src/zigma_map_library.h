@@ -483,6 +483,7 @@ static int library_command(const char *folder, const char *op, const char *json)
 #include "zigma_map_native.h"
 #include "zigma_map_delete_puron.h"
 #include "zigma_map_delete_robojet.h"
+#include "zigma_map_delete_issue04.h"
 
 static int native_delete_command(const char *pid, const char *json, bool dry, bool clear) {
     const char *end;
@@ -559,6 +560,10 @@ static int native_delete_command(const char *pid, const char *json, bool dry, bo
     if (!dry && native_is_puron(pid)) {
         cJSON_Delete(r);
         return puron_map_dispatch(pid, target, active, clear);
+    }
+    if (!dry && !clear && native_is_issue04(pid)) {
+        cJSON_Delete(r);
+        return issue04_map_dispatch(pid, target, active);
     }
     cJSON *payload = cJSON_CreateObject();
     cJSON_AddStringToObject(payload, "ProtocolVersion", "1.0");

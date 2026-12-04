@@ -64,28 +64,40 @@ static bool puron_clear_message(uint32_t target, uint32_t active, unsigned char 
     return true;
 }
 
-static int puron_map_dispatch(const char *pid, uint32_t target, uint32_t active, bool clear) {
+/* Exact app/navigation pair whose navigation type-27 receiver reads the map ID
+ * at payload+4. Shared by every family that bypasses the app's JSON handler. */
+struct navigation_map_pair {
+    const char *family, *app_sha256, *navigation_sha256, *result;
+};
+
+static int navigation_map_send(const char *pid, const struct navigation_map_pair *pair,
+                               uint32_t active, const unsigned char text[4096]) {
     struct {
         long type;
         unsigned char text[4096];
     } message = {27, {0}};
 
-    if (!(clear ? puron_clear_message(target, active, message.text)
-                : puron_delete_message(target, active, message.text)))
-        return lib_error("Unsafe map deletion identity; nothing sent");
-    char path[80];
+    memcpy(message.text, text, sizeof message.text);
+    char path[80], error[96];
     snprintf(path, sizeof path, "/proc/%s/exe", pid);
-    if (!map_image_hash(path, "784fbcda505db72675bf01a82f5b02f6eca8cb313a7916176ed7bbf10d7dd912"))
-        return lib_error("Unsupported Puron app-server; nothing sent");
+    if (!map_image_hash(path, pair->app_sha256)) {
+        snprintf(error, sizeof error, "Unsupported %s app-server; nothing sent", pair->family);
+        return lib_error(error);
+    }
     key_t key = ftok("/", 14);
     int q = key == (key_t)-1 ? -1 : msgget(key, 0);
     struct msqid_ds info;
     if (q < 0 || msgctl(q, IPC_STAT, &info) ||
-        !zigma_native_process(info.msg_lrpid, "/root/hoslam/demo_rplidar"))
-        return lib_error("Puron navigation receiver unavailable; nothing sent");
+        !zigma_native_process(info.msg_lrpid, "/root/hoslam/demo_rplidar")) {
+        snprintf(error, sizeof error, "%s navigation receiver unavailable; nothing sent",
+                 pair->family);
+        return lib_error(error);
+    }
     snprintf(path, sizeof path, "/proc/%d/exe", info.msg_lrpid);
-    if (!map_image_hash(path, "6b7b11091132e75d9787abd59a8ac4f758da3732cccf86dc5702e99bd772a5d8"))
-        return lib_error("Unsupported Puron navigation; nothing sent");
+    if (!map_image_hash(path, pair->navigation_sha256)) {
+        snprintf(error, sizeof error, "Unsupported %s navigation; nothing sent", pair->family);
+        return lib_error(error);
+    }
     struct msqid_ds again;
     uint32_t now;
     if (msgctl(q, IPC_STAT, &again) ||
@@ -97,8 +109,21 @@ static int puron_map_dispatch(const char *pid, uint32_t target, uint32_t active,
         return lib_error("Deletion not dispatched");
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "accepted", true);
-    cJSON_AddStringToObject(o, "result", "delivered_to_puron_navigation_queue");
+    cJSON_AddStringToObject(o, "result", pair->result);
     return print_json(o);
+}
+
+static const struct navigation_map_pair puron_map_pair = {
+    "Puron", "784fbcda505db72675bf01a82f5b02f6eca8cb313a7916176ed7bbf10d7dd912",
+    "6b7b11091132e75d9787abd59a8ac4f758da3732cccf86dc5702e99bd772a5d8",
+    "delivered_to_puron_navigation_queue"};
+
+static int puron_map_dispatch(const char *pid, uint32_t target, uint32_t active, bool clear) {
+    unsigned char text[4096];
+    if (!(clear ? puron_clear_message(target, active, text)
+                : puron_delete_message(target, active, text)))
+        return lib_error("Unsafe map deletion identity; nothing sent");
+    return navigation_map_send(pid, &puron_map_pair, active, text);
 }
 
 /* Refill the ID cache after an app-server restart with the native current-map

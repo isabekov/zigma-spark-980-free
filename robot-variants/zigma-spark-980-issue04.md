@@ -180,7 +180,7 @@ The reviewed original app interface also uses these JSON fields, always with `Pr
 | Voice volume | 4 | `Volume`: integer 0–100 |
 | Obstacle crossing | 4 | `over_ridge`; use the reviewed settings adapter |
 | Clear current map | 1 | `WorkStatus:"ClearMap"`; exact native clear contract still required |
-| Individual map deletion (original JSON family only) | 9 | `cmd:"del_local_map"`, `DelHismapIds`; not the RoboJet type27 protocol and not an Issue15/X-Style implementation |
+| Individual map deletion | navigation 27 | **Not** the app JSON route: this app server (`8084000b…`) logs the `DelHismapIds` count and IDs with `%s` and crashes before dispatch, then wipes `/tmp/app_server.log` on restart. Zigma Free sends navigation queue `ftok("/",14)` type 27 with `u32 length, u32 id` directly, as for Puron. Navigation (`1b2751ef…`) reads the ID at payload+4; ID 0 means delete-all and is never sent. See [Issue04 deletion](../src/robot/src/zigma_map_delete_issue04.h). |
 | Map loading (original JSON family only) | 9 | `HisMapId`, `HisFilePath`; archive/import requirements remain variant-specific |
 
 The original passive map channel is System V shared memory `ftok("/",3)`, 204800 bytes, attached read-only and compared across snapshots. The local IPC implementation is [zigma_local_ipc.c](../src/robot/src/zigma_local_ipc.c). Issue15/X-Style use the dedicated native-cache readers described here; stale generic shared memory is not a substitute. Local queue IDs and shared-memory IDs are allocated at runtime.

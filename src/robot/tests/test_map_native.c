@@ -241,6 +241,21 @@ int main(void) {
     assert(!puron_clear_message(0, 0, payload));
     assert(!puron_clear_message(18, 21, payload));
     assert(!puron_delete_message(21, 21, payload));
+    /* Issue04 navigation reads the type-27 ID at payload+4, exactly like Puron;
+     * the app's own working ClearMap frame is {4, id}, so the length is unread. */
+    assert(!strcmp(issue04_map_pair.family, "Issue04"));
+    assert(!strcmp(issue04_map_pair.app_sha256,
+                   "8084000b686d071f8f0590448087ff88d71deee3e55e772c86d41f27d704516c"));
+    assert(!strcmp(issue04_map_pair.navigation_sha256,
+                   "1b2751efd2a4d5afc208fce099401d90c581f0cec41cfe440e9a39d519ece664"));
+    assert(strcmp(issue04_map_pair.app_sha256, puron_map_pair.app_sha256));
+    /* Unrecognized processes never reach the direct navigation route. */
+    assert(!native_is_issue04("1") && !native_is_issue04("not-a-pid"));
+    unsigned char issue04[4100] = {0};
+    put32(issue04, 27);
+    assert(puron_delete_message(7, 21, issue04 + 4));
+    assert(u32(issue04) == 27 && u32(issue04 + 8) == 7);
+    assert(!puron_delete_message(0, 21, issue04 + 4) && !puron_delete_message(21, 21, issue04 + 4));
     unsigned char rj[4096];
     assert(!robojet_delete_message(0, 0, true, rj));
     assert(!robojet_delete_message(11, 11, false, rj));
