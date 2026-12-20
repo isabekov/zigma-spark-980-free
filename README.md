@@ -29,6 +29,7 @@ SSH access and Zigma Free feature support depend on the exact firmware variant, 
 ### Potentially compatible models
 - **Redmond RV-R670S** - The exact Issue 50 firmware is catalogued after a verified NOR backup; SSH was reported by the owner. Full installation on Redmond hardware still needs a tester. See the [firmware dossier](robot-variants/redmond-rv-r670s-issue50.md).
 - **Redmond RV-R650S** - It has no LiDAR; SSH access remains a possibility to investigate.
+- **[Honor Choice R2](https://shop.mts.ru/product/robot-pylesos-honor-choice-r2-belyj/specs)** - I need beta testers so please try the installer and report with an issue!
 
 ## Features
 
