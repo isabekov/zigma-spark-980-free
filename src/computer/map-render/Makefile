@@ -4,6 +4,7 @@
 # convert_maps.sh calls this Makefile, then makes PNG/JPG copies.
 #
 #   make           - build build/zigma-map-render
+#   make test      - build, then run tests/test_map_render.c against the binary
 #   make clean     - remove build/
 
 ROBOT := ../../robot
@@ -19,12 +20,19 @@ HEADERS := $(wildcard $(ROBOT)/src/*.h $(ROBOT)/vendor/cjson/*.h $(ROBOT)/vendor
 
 MAP_RENDER := build/zigma-map-render
 
-.PHONY: all clean
+.PHONY: all test clean
 all: $(MAP_RENDER)
 
 $(MAP_RENDER): zigma_map_render.c $(ROBOT)/src/zigma_maps.c $(HEADERS) $(CJSON) $(CRYPTO) Makefile
 	mkdir -p $(@D)
 	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) zigma_map_render.c $(CJSON) $(CRYPTO) -lm -o $@
+
+TEST := build/tests/test-map-render
+
+test: $(MAP_RENDER)
+	mkdir -p $(dir $(TEST))
+	$(HOST_CC) $(CPPFLAGS) $(CFLAGS) tests/test_map_render.c $(CJSON) $(CRYPTO) -lm -o $(TEST)
+	$(TEST) $(MAP_RENDER)
 
 clean:
 	rm -rf build

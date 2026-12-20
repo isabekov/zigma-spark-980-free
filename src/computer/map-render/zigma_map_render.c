@@ -8,6 +8,8 @@
  * grid as a binary PPM (P6) image using the web UI's palette:
  *   value 0 (unknown)  -> rgb(235,238,233)
  *   value 1..32767     -> grey 1..255 (dark = occupied, light = free)
+ *   value > 32767      -> invalid: the map is rejected, as `zigma-maps
+ *                         preview` rejects it, and no image is written
  *
  * Usage: zigma-map-render MAPFILE OUT.ppm [SCALE]
  * Prints one line of metadata to stdout. Read-only; no robot access. */
@@ -72,6 +74,17 @@ int main(int argc, char **argv) {
         fprintf(stderr, "%s: grid decode failed\n", argv[1]);
         return 1;
     }
+    /* Same cell check as preview() in zigma_maps.c: a value above 32767 is
+       not an occupancy, so reject the map instead of drawing it. Check the
+       whole grid before opening OUT so a rejected map leaves no image. */
+    for (size_t i = 0; i < cells; i++) {
+        unsigned v = raw[2 * i] | (unsigned)raw[2 * i + 1] << 8;
+        if (v > 32767) {
+            fprintf(stderr, "%s: invalid cell value %u at x=%zu y=%zu\n", argv[1], v, i % m.w,
+                    i / m.w);
+            return 1;
+        }
+    }
 
     FILE *out = fopen(argv[2], "wb");
     if (!out) {
@@ -87,8 +100,6 @@ int main(int argc, char **argv) {
             unsigned v = raw[at] | (unsigned)raw[at + 1] << 8;
             unsigned char rgb[3] = {235, 238, 233};
             if (v) {
-                if (v > 32767)
-                    v = 32767;
                 unsigned char g = (unsigned char)(1 + (v - 1) * 254u / 32766u);
                 rgb[0] = rgb[1] = rgb[2] = g;
                 known++;
